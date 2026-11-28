@@ -4,28 +4,41 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.input.MouseButtonInfo;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(MouseHandler.class)
 public abstract class ElementMixin {
+    // Close on release, not press: closing on press leaves the button held in-world, which uses the block behind the menu.
+    @Unique
+    private Object rightClickClose$pendingScreen;
+
     @Inject(method = "onButton", at = @At("HEAD"), cancellable = true)
     private void rightClickClosesMenu(long window, MouseButtonInfo button, int action, CallbackInfo ci) {
-        if (button.button() != 1 || action != 1) {
+        if (button.button() != 1) {
             return;
         }
         try {
-            Minecraft client = Minecraft.getInstance();
-            Object screen = getCurrentScreen(client);
-            if (screen == null) {
+            Object screen = getCurrentScreen(Minecraft.getInstance());
+            if (action == 1) {
+                rightClickClose$pendingScreen = null;
+                if (screen != null && shouldClose(screen) && !isXaeroScreen(screen) && !isHoveringItemOrCarrying(screen)) {
+                    rightClickClose$pendingScreen = screen;
+                    ci.cancel();
+                }
                 return;
             }
-            if (!shouldClose(screen) || isXaeroScreen(screen) || isHoveringItemOrCarrying(screen)) {
+            if (action != 0 || rightClickClose$pendingScreen == null) {
                 return;
             }
-            screen.getClass().getMethod("onClose").invoke(screen);
-            ci.cancel();
+            Object pending = rightClickClose$pendingScreen;
+            rightClickClose$pendingScreen = null;
+            if (screen == pending) {
+                ci.cancel();
+                screen.getClass().getMethod("onClose").invoke(screen);
+            }
         } catch (ReflectiveOperationException | RuntimeException ignored) {
             // ponytail: fail-closed, a failed lookup must never crash the game thread
         }
